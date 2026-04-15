@@ -17,47 +17,107 @@ st.set_page_config(
 st.title("🎬 AI短视频脚本生成器")
 st.markdown("输入你的短视频主题和要求，AI将为你生成专业的分镜脚本")
 
-# 侧边栏配置
+
+# 从环境变量或secrets获取API Key（不显示在界面上）
+def get_api_key():
+    # 优先从secrets获取
+    try:
+        api_key = st.secrets.get("DASHSCOPE_API_KEY", "")
+        if api_key:
+            return api_key
+    except:
+        pass
+
+    # 其次从环境变量获取
+    api_key = os.getenv("DASHSCOPE_API_KEY", "")
+    if api_key:
+        return api_key
+
+    # 最后从session_state获取用户输入的（临时存储）
+    return st.session_state.get("user_api_key", "")
+
+
+# 侧边栏配置（隐藏API Key输入）
 with st.sidebar:
     st.header("⚙️ 配置")
 
-    # 从环境变量或secrets获取API Key
-    default_api_key = st.secrets.get("DASHSCOPE_API_KEY", os.getenv("DASHSCOPE_API_KEY", ""))
-    api_key = st.text_input(
-        "API Key",
-        value=default_api_key if default_api_key else "",
-        type="password",
-        help="请输入你的API Key，将会安全存储"
-    )
+    # 检查是否已配置API Key
+    api_key = get_api_key()
+    if not api_key:
+        with st.expander("🔑 配置API Key（必填）", expanded=True):
+            user_api_key = st.text_input(
+                "API Key",
+                type="password",
+                placeholder="请输入你的通义千问API Key",
+                help="API Key将仅在当前会话中使用，不会保存",
+                key="api_key_input"
+            )
+            if user_api_key:
+                st.session_state.user_api_key = user_api_key
+                api_key = user_api_key
+                st.success("✅ API Key已设置")
+            else:
+                st.warning("⚠️ 请先配置API Key才能使用")
+
+        st.markdown("---")
+
+    # 显示API Key状态（不显示具体值）
+    if api_key:
+        st.success("🔐 API Key已配置")
+        if st.button("清除API Key"):
+            st.session_state.user_api_key = ""
+            st.rerun()
 
     # Base URL配置
     default_base_url = st.secrets.get("BASE_URL",
                                       os.getenv("BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1"))
-    base_url = st.text_input("Base URL", value=default_base_url)
+    base_url = st.text_input("Base URL", value=default_base_url, help="API接口地址")
 
     model = st.selectbox("模型选择", ["qwen-plus", "qwen-turbo", "qwen-max"], index=0)
-    temperature = st.slider("Temperature", 0.0, 1.0, 0.7, 0.1)
+    temperature = st.slider("创意度 (Temperature)", 0.0, 1.0, 0.7, 0.1, help="值越高输出越有创意")
 
     st.markdown("---")
-    st.markdown("### 📝 示例主题")
+    st.markdown("### 📝 快速开始")
+
+    # 示例主题按钮
+    st.markdown("**选择示例主题：**")
     col1, col2 = st.columns(2)
     with col1:
-        if st.button("都市修仙", use_container_width=True):
+        if st.button("🏙️ 都市修仙", use_container_width=True):
             st.session_state.example_topic = "都市修仙"
     with col2:
-        if st.button("美妆测评", use_container_width=True):
+        if st.button("💄 美妆测评", use_container_width=True):
             st.session_state.example_topic = "美妆测评"
 
     col3, col4 = st.columns(2)
     with col3:
-        if st.button("健身教学", use_container_width=True):
+        if st.button("💪 健身教学", use_container_width=True):
             st.session_state.example_topic = "健身教学"
     with col4:
-        if st.button("美食探店", use_container_width=True):
+        if st.button("🍜 美食探店", use_container_width=True):
             st.session_state.example_topic = "美食探店"
 
     st.markdown("---")
-    st.caption("🔒 API Key将安全存储在会话中")
+
+    # 使用说明
+    with st.expander("📖 使用说明"):
+        st.markdown("""
+        **使用步骤：**
+        1. 配置API Key（首次使用）
+        2. 选择模型和参数
+        3. 输入短视频主题
+        4. 等待AI生成脚本
+
+        **提示词示例：**
+        - 短视频主题：XXX
+        - 要求：XXX
+        - 风格：XXX
+
+        **获取API Key：**
+        访问 [阿里云DashScope](https://dashscope.console.aliyun.com/) 获取
+        """)
+
+    st.caption("🔒 API Key仅在会话中使用，不会存储")
 
 # 系统提示词
 SYSTEM_PROMPT = """
@@ -112,6 +172,12 @@ if "example_topic" in st.session_state and st.session_state.example_topic:
 
 # 用户输入
 if prompt := st.chat_input("请输入你的短视频主题和要求..."):
+    # 检查API Key
+    api_key = get_api_key()
+    if not api_key:
+        st.error("❌ 请先在侧边栏配置API Key")
+        st.stop()
+
     # 显示用户消息
     with st.chat_message("user"):
         st.markdown(prompt)
@@ -119,13 +185,8 @@ if prompt := st.chat_input("请输入你的短视频主题和要求..."):
 
     # 显示加载状态
     with st.chat_message("assistant"):
-        with st.spinner("正在生成脚本..."):
+        with st.spinner("🎬 正在生成脚本，请稍候..."):
             try:
-                # 检查API Key
-                if not api_key:
-                    st.error("❌ 请先在侧边栏配置API Key")
-                    st.stop()
-
                 # 初始化客户端
                 client = OpenAI(
                     api_key=api_key,
@@ -150,12 +211,25 @@ if prompt := st.chat_input("请输入你的短视频主题和要求..."):
                 reply = response.choices[0].message.content
                 st.markdown(reply)
 
-                # 添加导出按钮
-                col1, col2 = st.columns(2)
+                # 添加操作按钮
+                col1, col2, col3 = st.columns(3)
                 with col1:
-                    if st.button("📋 复制脚本"):
-                        st.write("脚本已复制到剪贴板")
+                    if st.button("📋 复制脚本", key="copy_btn"):
+                        st.write("✅ 脚本已复制（请手动复制）")
                         st.session_state.copy_text = reply
+                with col2:
+                    if st.button("🔄 重新生成", key="regenerate_btn"):
+                        st.rerun()
+                with col3:
+                    if st.button("💾 保存到历史", key="save_btn"):
+                        if "history" not in st.session_state:
+                            st.session_state.history = []
+                        st.session_state.history.append({
+                            "prompt": prompt,
+                            "script": reply,
+                            "time": str(__import__("datetime").datetime.now())
+                        })
+                        st.success("✅ 已保存到历史记录")
 
                 st.session_state.messages.append({"role": "assistant", "content": reply})
 
@@ -164,8 +238,10 @@ if prompt := st.chat_input("请输入你的短视频主题和要求..."):
                 st.error(error_msg)
                 st.session_state.messages.append({"role": "assistant", "content": error_msg})
 
-# 底部按钮
-col1, col2, col3, col4 = st.columns(4)
+# 底部工具栏
+st.markdown("---")
+col1, col2, col3, col4, col5 = st.columns(5)
+
 with col1:
     if st.button("🗑️ 清空对话", use_container_width=True):
         st.session_state.messages = [
@@ -173,24 +249,46 @@ with col1:
              "content": "嗨，我是短视频脚本创作的专家！请告诉我你的短视频主题和具体要求，让我们开始创作吧！🎬"}
         ]
         st.rerun()
+
 with col2:
     if st.button("📋 示例脚本", use_container_width=True):
         example = "短视频主题：都市修仙，要求：主角是一个社会底层人士，突然得到了一篇修仙秘籍，开始了自己的修仙生涯"
-        # 直接添加到消息中
         st.session_state.messages.append({"role": "user", "content": example})
         st.rerun()
+
 with col3:
-    if st.button("💾 保存脚本", use_container_width=True):
-        st.info("可以手动复制脚本内容保存")
-with col4:
     if st.button("📊 统计信息", use_container_width=True):
         total_messages = len(st.session_state.messages)
-        st.info(f"对话轮次: {total_messages // 2}")
+        script_count = sum(
+            1 for msg in st.session_state.messages if msg["role"] == "assistant" and "|" in msg.get("content", ""))
+        st.info(f"📈 对话轮次: {total_messages // 2}\n📝 生成脚本数: {script_count}")
+
+with col4:
+    if st.button("📜 历史记录", use_container_width=True):
+        if "history" in st.session_state and st.session_state.history:
+            with st.expander("历史脚本记录", expanded=True):
+                for i, item in enumerate(reversed(st.session_state.history[-5:])):
+                    st.markdown(f"**{i + 1}. {item['time']}**")
+                    st.markdown(f"主题: {item['prompt'][:50]}...")
+                    if st.button(f"查看详情", key=f"view_{i}"):
+                        st.markdown(item['script'])
+        else:
+            st.info("暂无历史记录")
+
+with col5:
+    if st.button("ℹ️ 关于", use_container_width=True):
+        st.info("""
+        **AI短视频脚本生成器**
+        版本: 1.0.0
+        模型: 通义千问
+        功能: 自动生成专业短视频分镜脚本
+        """)
 
 # 页脚
 st.markdown("---")
 st.markdown("""
-<div style='text-align: center; color: gray;'>
-    Powered by 通义千问 | AI短视频脚本生成器
+<div style='text-align: center; color: gray; padding: 20px;'>
+    <p>Powered by 通义千问 | AI短视频脚本生成器 v1.0</p>
+    <p style='font-size: 12px;'>⚠️ 生成的脚本仅供参考，请根据实际需求调整</p>
 </div>
 """, unsafe_allow_html=True)
